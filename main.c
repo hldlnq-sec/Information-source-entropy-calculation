@@ -1,421 +1,441 @@
+/*
+ * Главная программа расчёта энтропии источников информации.
+ * Сборка из корня проекта (GCC / MSYS2 UCRT64):
+ * gcc -std=c17 -Wall -Wextra -Wpedantic -Werror -Iinclude -Ithird_party \
+ *   main.c source/file.c source/entropy.c source/analysis.c \
+ *   source/image.c source/compression.c source/csv.c -o entropy.exe -lm -lz
+ */
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
+#include <stddef.h>
 #include <string.h>
+#include <math.h>
+#include <errno.h>
 
-#include "/include/analysis.h"
-#include "/include/entropy.h"
-#include "/include/compression.h"
-#include "/include/file.h"
-#include "/include/csv.h"
+#ifdef _WIN32
+#include <direct.h>
+#define MAKE_DIRECTORY(path) _mkdir(path)
+#else
+#include <sys/stat.h>
+#define MAKE_DIRECTORY(path) mkdir(path, 0775)
+#endif
 
-// Описание одного теста.
-typedef struct
+#include "include/file.h"
+#include "include/entropy.h"
+#include "include/analysis.h"
+#include "include/image.h"
+#include "include/compression.h"
+#include "include/csv.h"
+
+#define BYTE_ALPHABET_SIZE 256
+#define TOKEN_TYPE_COUNT 8
+#define COMPRESSION_LEVEL 9
+#define RESULTS_DIRECTORY "results"
+
+static const char *input_files[] = {
+    "data/test.txt",
+    "data/test_image.bmp",
+    "data/test_image.png",
+    "data/test_image.jpg"
+};
+
+static const char *token_names[TOKEN_TYPE_COUNT] = {
+    "IDENTIFIER", "NUMBER", "STRING", "OPERATOR",
+    "PUNCTUATION", "NEWLINE", "INDENT", "DEDENT"
+};
+
+typedef struct {
+    const char *path;
+    const char *kind;
+    size_t size;
+    double byte_entropy;
+    double max_byte_entropy;
+    double absolute_redundancy;
+    double relative_redundancy;
+    size_t token_count;
+    double token_entropy;
+    int width;
+    int height;
+    double pixel_entropy;
+    double horizontal_entropy;
+    double vertical_entropy;
+    size_t compressed_size;
+    double compression_ratio;
+    double reduction_percent;
+    bool text_ok;
+    bool image_ok;
+    bool compression_ok;
+} FileStats;
+
+static const char *basename_of(const char *path)
 {
-    const char *name;
-    const char *source;
+    const char *name = path;
+    for (const char *p = path; *p != '\0'; ++p) {
+        if (*p == '/' || *p == '\\') name = p + 1;
+    }
+    return name;
+}
 
-    const TokenType *expected_tokens;
-    size_t expected_count;
-
-    int should_succeed;
-} TestCase;
-
-
-// Освобождение памяти, выделенной для тестовой последовательности.
-static void free_test_tokens(TokenSequence *sequence)
+static bool has_suffix(const char *text, const char *suffix)
 {
-    if (sequence == NULL)
-    {
-        return;
-    }
+    size_t n = strlen(text), m = strlen(suffix);
+    return n >= m && strcmp(text + n - m, suffix) == 0;
+}
 
-    for (size_t i = 0; i < sequence->length; i++)
-    {
-        free(sequence->tokens[i].symbols);
-    }
+static const char *detect_kind(const char *path)
+{
+    if (has_suffix(path, ".txt") || has_suffix(path, ".py") ||
+        has_suffix(path, ".c") || has_suffix(path, ".h")) return "text";
+    if (has_suffix(path, ".bmp") || has_suffix(path, ".png") ||
+        has_suffix(path, ".jpg") || has_suffix(path, ".jpeg")) return "image";
+    return "binary";
+}
 
+static bool ensure_results_directory(void)
+{
+    if (MAKE_DIRECTORY(RESULTS_DIRECTORY) == 0 || errno == EEXIST) return true;
+    perror("Не удалось создать папку results");
+    return false;
+}
+
+static bool open_csv(CsvWriter *writer, const char *filename,
+                     const char *const header[], size_t columns)
+{
+    *writer = (CsvWriter){0};
+    if (!csv_open(writer, filename)) {
+        fprintf(stderr, "Не удалось открыть %s\n", filename);
+        return false;
+    }
+    if (!csv_write_row(writer, header, columns)) {
+        fprintf(stderr, "Не удалось записать заголовок %s\n", filename);
+        (void)csv_close(writer);
+        return false;
+    }
+    return true;
+}
+
+/* Освобождение TokenSequence: в analysis.c такая функция сейчас static. */
+static void free_tokens(TokenSequence *sequence)
+{
+    if (sequence == NULL) return;
+    if (sequence->tokens != NULL) {
+        for (size_t i = 0; i < sequence->length; ++i)
+            free(sequence->tokens[i].symbols);
+    }
     free(sequence->tokens);
-
     sequence->tokens = NULL;
     sequence->length = 0;
     sequence->capacity = 0;
 }
 
-
-// Преобразование типа токена в строку для вывода.
-static const char *token_type_name(TokenType type)
+static bool write_byte_distribution(CsvWriter *writer, const char *filename,
+                                    const size_t counts[BYTE_ALPHABET_SIZE],
+                                    size_t total)
 {
-    switch (type)
-    {
-        case TOKEN_NEWLINE:
-            return "NEWLINE";
-
-        case TOKEN_INDENT:
-            return "INDENT";
-
-        case TOKEN_DEDENT:
-            return "DEDENT";
-
-        case TOKEN_IDENTIFIER:
-            return "IDENTIFIER";
-
-        case TOKEN_NUMBER:
-            return "NUMBER";
-
-        case TOKEN_STRING:
-            return "STRING";
-
-        case TOKEN_OPERATOR:
-            return "OPERATOR";
-
-        case TOKEN_PUNCTUATION:
-            return "PUNCTUATION";
-
-        default:
-            return "UNKNOWN";
+    char symbol[24], count[32], probability[48];
+    for (size_t i = 0; i < BYTE_ALPHABET_SIZE; ++i) {
+        if (counts[i] == 0) continue;
+        (void)snprintf(symbol, sizeof(symbol), "%zu", i);
+        (void)snprintf(count, sizeof(count), "%zu", counts[i]);
+        (void)snprintf(probability, sizeof(probability), "%.12f",
+                       (double)counts[i] / (double)total);
+        const char *row[] = { filename, "byte", symbol, count, probability };
+        if (!csv_write_row(writer, row, 5)) return false;
     }
+    return true;
 }
 
-
-// Запуск одного теста.
-static int run_test(const TestCase *test)
+static bool analyze_text(const unsigned char *data, size_t size,
+                         FileStats *stats, CsvWriter *frequency_csv)
 {
-    printf("\n========================================\n");
-    printf("TEST: %s\n", test->name);
-    printf("========================================\n");
-
-    // Декодированное представление входной программы.
     DecodedText decoded = {0};
+    TokenSequence sequence = {0};
+    size_t type_counts[TOKEN_TYPE_COUNT] = {0};
+    bool ok = false;
 
-    // Преобразуем исходную строку в последовательность Unicode-символов.
-    if (decode_text(
-            (const unsigned char *)test->source,
-            strlen(test->source),
-            &decoded) != 0)
-    {
-        printf("ERROR: cannot decode source text\n");
-        return -1;
+    if (decode_text(data, size, &decoded) != 0) {
+        fprintf(stderr, "Не удалось декодировать текст %s\n", stats->path);
+        goto cleanup;
+    }
+    if (tokenize_python_source(&decoded, &sequence) != 0) {
+        fprintf(stderr, "Токенизация не выполнена для %s\n", stats->path);
+        goto cleanup;
     }
 
-    // Пустая последовательность для результата токенизации.
-    TokenSequence actual = {0};
-
-    // Выполняем структурную токенизацию.
-    int status = tokenize_python_source(&decoded, &actual);
-
-    // Проверяем, ожидалась ли успешная обработка.
-    if (test->should_succeed && status != 0)
-    {
-        printf("FAIL: expected successful tokenization\n");
-
-        free_test_tokens(&actual);
-        free_decoded_text(&decoded);
-
-        return -1;
+    for (size_t i = 0; i < sequence.length; ++i) {
+        int type = (int)sequence.tokens[i].type;
+        if (type >= 0 && type < TOKEN_TYPE_COUNT) type_counts[type]++;
     }
+    stats->token_count = sequence.length;
+    stats->text_ok = true;
+    if (sequence.length > 0 &&
+        entropy_from_counts(type_counts, TOKEN_TYPE_COUNT,
+                            &stats->token_entropy) != 0) goto cleanup;
 
-    // Проверяем, ожидалась ли ошибка.
-    if (!test->should_succeed && status == 0)
-    {
-        printf("FAIL: expected tokenization error\n");
-
-        free_test_tokens(&actual);
-        free_decoded_text(&decoded);
-
-        return -1;
+    for (size_t i = 0; i < TOKEN_TYPE_COUNT; ++i) {
+        char count[32], probability[48];
+        if (type_counts[i] == 0) continue;
+        (void)snprintf(count, sizeof(count), "%zu", type_counts[i]);
+        (void)snprintf(probability, sizeof(probability), "%.12f",
+                       (double)type_counts[i] / (double)sequence.length);
+        const char *row[] = { basename_of(stats->path), "token_type",
+                              token_names[i], count, probability };
+        if (!csv_write_row(frequency_csv, row, 5)) goto cleanup;
     }
+    ok = true;
 
-    // Если тест проверял ошибку, а функция её вернула,
-    // считаем такой результат успешным.
-    if (!test->should_succeed)
-    {
-        printf("PASS: expected error received\n");
-
-        free_test_tokens(&actual);
-        free_decoded_text(&decoded);
-
-        return 0;
-    }
-
-    // Выводим фактически полученные структурные токены.
-    printf("Actual tokens:\n");
-
-    for (size_t i = 0; i < actual.length; i++)
-    {
-        printf("  %s\n", token_type_name(actual.tokens[i].type));
-    }
-
-    // Проверяем количество токенов.
-    if (actual.length != test->expected_count)
-    {
-        printf(
-            "FAIL: expected %zu tokens, got %zu\n",
-            test->expected_count,
-            actual.length
-        );
-
-        free_test_tokens(&actual);
-        free_decoded_text(&decoded);
-
-        return -1;
-    }
-
-    // Проверяем тип каждого токена.
-    for (size_t i = 0; i < test->expected_count; i++)
-    {
-        if (actual.tokens[i].type != test->expected_tokens[i])
-        {
-            printf(
-                "FAIL: token %zu: expected %s, got %s\n",
-                i,
-                token_type_name(test->expected_tokens[i]),
-                token_type_name(actual.tokens[i].type)
-            );
-
-            free_test_tokens(&actual);
-            free_decoded_text(&decoded);
-
-            return -1;
-        }
-    }
-
-    printf("PASS: all structural tokens match\n");
-
-    // Освобождаем выделенную память.
-    free_test_tokens(&actual);
+cleanup:
+    free_tokens(&sequence);
     free_decoded_text(&decoded);
-
-    return 0;
+    return ok;
 }
 
+static bool analyze_image(const char *path, FileStats *stats,
+                          CsvWriter *histogram_csv)
+{
+    ImageData image = {0};
+    int histogram[256] = {0};
+    size_t counts[256] = {0};
+    bool ok = false;
+
+    if (!image_load_grayscale(path, &image)) goto cleanup;
+    if (!image_calculate_histogram(&image, histogram)) goto cleanup;
+
+    size_t pixels = (size_t)image.width * (size_t)image.height;
+    for (size_t i = 0; i < 256; ++i) counts[i] = (size_t)histogram[i];
+    if (entropy_from_counts(counts, 256, &stats->pixel_entropy) != 0)
+        goto cleanup;
+
+    stats->width = image.width;
+    stats->height = image.height;
+    stats->image_ok = true;
+    if (!image_calculate_horizontal_entropy(&image, &stats->horizontal_entropy))
+        stats->horizontal_entropy = NAN;
+    if (!image_calculate_vertical_entropy(&image, &stats->vertical_entropy))
+        stats->vertical_entropy = NAN;
+
+    for (size_t i = 0; i < 256; ++i) {
+        char value[24], count[32], probability[48];
+        (void)snprintf(value, sizeof(value), "%zu", i);
+        (void)snprintf(count, sizeof(count), "%d", histogram[i]);
+        (void)snprintf(probability, sizeof(probability), "%.12f",
+                       (double)histogram[i] / (double)pixels);
+        const char *row[] = { basename_of(path), value, count, probability };
+        if (!csv_write_row(histogram_csv, row, 4)) goto cleanup;
+    }
+    ok = true;
+
+cleanup:
+    image_free(&image);
+    if (!ok) fprintf(stderr, "Ошибка анализа изображения %s\n", path);
+    return ok;
+}
+
+static bool compression_round_trip(const unsigned char *original, size_t size,
+                                   const CompressionResult *compressed)
+{
+    unsigned char *restored = malloc(size > 0 ? size : 1);
+    if (restored == NULL) return false;
+    size_t restored_size = 0;
+    bool ok = compression_decompress_data(
+        compressed->compressed_data, compressed->compressed_size,
+        restored, size, &restored_size);
+    if (ok) ok = restored_size == size && memcmp(original, restored, size) == 0;
+    free(restored);
+    return ok;
+}
+
+static bool analyze_compression(const unsigned char *data, size_t size,
+                                FileStats *stats, CsvWriter *compression_csv,
+                                CsvWriter *validation_csv)
+{
+    CompressionResult result = {0};
+    bool ok = false;
+    if (!compression_compress_data(data, size, COMPRESSION_LEVEL, &result))
+        goto cleanup;
+    if (!compression_calculate_statistics(&result)) goto cleanup;
+
+    stats->compressed_size = result.compressed_size;
+    stats->compression_ratio = result.compression_ratio;
+    stats->reduction_percent = result.reduction_percent;
+    stats->compression_ok = true;
+
+    char original[32], compressed[32], ratio[48], reduction[48], level[8];
+    (void)snprintf(original, sizeof(original), "%zu", size);
+    (void)snprintf(compressed, sizeof(compressed), "%zu", result.compressed_size);
+    (void)snprintf(ratio, sizeof(ratio), "%.8f", result.compression_ratio);
+    (void)snprintf(reduction, sizeof(reduction), "%.8f", result.reduction_percent);
+    (void)snprintf(level, sizeof(level), "%d", COMPRESSION_LEVEL);
+    const char *row[] = { basename_of(stats->path), original, compressed,
+                          ratio, reduction, level, "DEFLATE" };
+    if (!csv_write_row(compression_csv, row, 7)) goto cleanup;
+
+    bool restored = compression_round_trip(data, size, &result);
+    const char *validation[] = {
+        basename_of(stats->path), "DEFLATE round-trip",
+        restored ? "PASS" : "FAIL",
+        "Распакованные байты должны совпадать с исходными"
+    };
+    if (!csv_write_row(validation_csv, validation, 4)) goto cleanup;
+    ok = restored;
+
+cleanup:
+    compression_result_free(&result);
+    if (!ok) fprintf(stderr, "Ошибка сжатия/проверки %s\n", stats->path);
+    return ok;
+}
 
 int main(void)
 {
-    // Ожидаемые последовательности структурных токенов.
+    CsvWriter summary_csv = {0}, frequency_csv = {0}, image_csv = {0};
+    CsvWriter compression_csv = {0}, validation_csv = {0};
+    size_t processed = 0, failures = 0;
 
-    const TokenType expected_1[] =
-    {
-        TOKEN_NEWLINE
+    const char *summary_header[] = {
+        "file", "type", "size_bytes", "byte_entropy_bits_per_byte",
+        "max_byte_entropy", "absolute_redundancy", "relative_redundancy",
+        "token_count", "token_type_entropy", "image_width", "image_height",
+        "pixel_entropy_bits_per_pixel", "horizontal_conditional_entropy",
+        "vertical_conditional_entropy"
     };
-
-    const TokenType expected_2[] =
-    {
-        TOKEN_NEWLINE,
-        TOKEN_INDENT,
-        TOKEN_NEWLINE,
-        TOKEN_DEDENT,
-        TOKEN_NEWLINE
+    const char *frequency_header[] = {
+        "file", "distribution", "symbol_or_token", "count", "probability"
     };
-
-    const TokenType expected_3[] =
-    {
-        TOKEN_NEWLINE,
-        TOKEN_INDENT,
-        TOKEN_NEWLINE,
-        TOKEN_INDENT,
-        TOKEN_NEWLINE,
-        TOKEN_DEDENT,
-        TOKEN_NEWLINE,
-        TOKEN_DEDENT,
-        TOKEN_NEWLINE
+    const char *image_header[] = {
+        "file", "grayscale_value", "frequency", "probability"
     };
-
-    const TokenType expected_4[] =
-    {
-        TOKEN_NEWLINE
+    const char *compression_header[] = {
+        "file", "original_size", "compressed_size", "compression_ratio",
+        "reduction_percent", "compression_level", "algorithm"
     };
+    const char *validation_header[] = { "file", "test", "result", "description" };
 
-    const TokenType expected_5[] =
-    {
-        TOKEN_NEWLINE,
-        TOKEN_NEWLINE
-    };
-
-    const TokenType expected_6[] =
-    {
-        TOKEN_NEWLINE
-    };
-
-    const TokenType expected_7[] =
-    {
-        TOKEN_NEWLINE
-    };
-
-    const TokenType expected_8[] =
-    {
-        TOKEN_NEWLINE,
-        TOKEN_NEWLINE
-    };
-
-    const TokenType expected_9[] =
-    {
-        TOKEN_NEWLINE,
-        TOKEN_NEWLINE
-    };
-
-    const TokenType expected_10[] =
-    {
-        TOKEN_NEWLINE
-    };
-
-
-    // Набор входных Python-программ.
-    const TestCase tests[] =
-    {
-        {
-            "Simple line",
-            "x = 10\n",
-            expected_1,
-            sizeof(expected_1) / sizeof(expected_1[0]),
-            1
-        },
-
-        {
-            "One indentation level",
-            "if x:\n"
-            "    y = 1\n"
-            "z = 2\n",
-            expected_2,
-            sizeof(expected_2) / sizeof(expected_2[0]),
-            1
-        },
-
-        {
-            "Nested indentation levels",
-            "if x:\n"
-            "    if y:\n"
-            "        z = 1\n"
-            "    q = 2\n"
-            "r = 3\n",
-            expected_3,
-            sizeof(expected_3) / sizeof(expected_3[0]),
-            1
-        },
-
-        {
-            "Empty lines and comments",
-            "# first comment\n"
-            "\n"
-            "x = 1  # comment after code\n"
-            "\n"
-            "# last comment\n",
-            expected_4,
-            sizeof(expected_4) / sizeof(expected_4[0]),
-            1
-        },
-
-        {
-            "Line continuation inside brackets",
-            "result = (\n"
-            "    10 +\n"
-            "    20\n"
-            ")\n"
-            "x = 1\n",
-            expected_5,
-            sizeof(expected_5) / sizeof(expected_5[0]),
-            1
-        },
-
-        {
-            "Explicit line continuation",
-            "result = 10 + \\\n"
-            "    20\n",
-            expected_6,
-            sizeof(expected_6) / sizeof(expected_6[0]),
-            1
-        },
-
-        {
-            "No final newline",
-            "x = 10",
-            expected_7,
-            sizeof(expected_7) / sizeof(expected_7[0]),
-            1
-        },
-
-        {
-            "CRLF line endings",
-            "x = 1\r\n"
-            "y = 2\r\n",
-            expected_8,
-            sizeof(expected_8) / sizeof(expected_8[0]),
-            1
-        },
-
-        {
-            "CR line endings",
-            "x = 1\r"
-            "y = 2\r",
-            expected_9,
-            sizeof(expected_9) / sizeof(expected_9[0]),
-            1
-        },
-
-        {
-            "Empty source",
-            "",
-            expected_10,
-            0,
-            1
-        },
-
-        {
-            "Invalid indentation",
-            "if x:\n"
-            "    y = 1\n"
-            "  z = 2\n",
-            NULL,
-            0,
-            0
-        },
-
-        {
-            "Unclosed bracket",
-            "x = (\n"
-            "    10 + 20\n",
-            NULL,
-            0,
-            0
-        }
-    };
-
-    // Вычисляем количество тестов.
-    size_t test_count = sizeof(tests) / sizeof(tests[0]);
-
-    size_t passed = 0;
-    size_t failed = 0;
-
-    printf("STRUCTURAL TOKENIZER TESTS\n");
-
-    // Последовательно запускаем все тесты.
-    for (size_t i = 0; i < test_count; i++)
-    {
-        if (run_test(&tests[i]) == 0)
-        {
-            passed++;
-        }
-        else
-        {
-            failed++;
-        }
+    if (!ensure_results_directory()) return EXIT_FAILURE;
+    if (!open_csv(&summary_csv, RESULTS_DIRECTORY "/experimental_summary.csv",
+                  summary_header, 14) ||
+        !open_csv(&frequency_csv, RESULTS_DIRECTORY "/frequency_distributions.csv",
+                  frequency_header, 5) ||
+        !open_csv(&image_csv, RESULTS_DIRECTORY "/image_grayscale_histograms.csv",
+                  image_header, 4) ||
+        !open_csv(&compression_csv, RESULTS_DIRECTORY "/deflate_compression.csv",
+                  compression_header, 7) ||
+        !open_csv(&validation_csv, RESULTS_DIRECTORY "/validation_tests.csv",
+                  validation_header, 4)) {
+        failures++;
+        goto cleanup;
     }
 
-    // Итоговая статистика.
-    printf("\n========================================\n");
-    printf("TEST RESULTS\n");
-    printf("========================================\n");
+    printf("=== INFORMATION SOURCE ENTROPY ANALYSIS ===\n");
+    const size_t file_count = sizeof(input_files) / sizeof(input_files[0]);
 
-    printf("Total:  %zu\n", test_count);
-    printf("Passed: %zu\n", passed);
-    printf("Failed: %zu\n", failed);
+    for (size_t f = 0; f < file_count; ++f) {
+        FileStats stats = {0};
+        stats.path = input_files[f];
+        stats.kind = detect_kind(stats.path);
+        unsigned char *data = NULL;
+        size_t size = 0;
+        size_t byte_counts[BYTE_ALPHABET_SIZE] = {0};
+        bool file_ok = true;
 
-    if (failed == 0)
-    {
-        printf("\nALL TESTS PASSED\n");
-        return 0;
+        printf("\nОбработка: %s\n", stats.path);
+        if (read_file_bytes(stats.path, &data, &size) != 0) {
+            fprintf(stderr, "Не удалось прочитать %s\n", stats.path);
+            failures++;
+            continue;
+        }
+        stats.size = size;
+
+        for (size_t i = 0; i < size; ++i) byte_counts[data[i]]++;
+        if (size > 0) {
+            if (entropy_from_counts(byte_counts, BYTE_ALPHABET_SIZE,
+                                    &stats.byte_entropy) != 0 ||
+                max_entropy(BYTE_ALPHABET_SIZE, &stats.max_byte_entropy) != 0 ||
+                calculate_redundancy(stats.byte_entropy, stats.max_byte_entropy,
+                                     &stats.absolute_redundancy,
+                                     &stats.relative_redundancy) < 0) {
+                file_ok = false;
+            }
+            if (!write_byte_distribution(&frequency_csv, basename_of(stats.path),
+                                         byte_counts, size)) file_ok = false;
+        }
+
+        if (strcmp(stats.kind, "text") == 0) {
+            if (!analyze_text(data, size, &stats, &frequency_csv))
+                fprintf(stderr, "Текстовый лексический анализ пропущен.\n");
+        } else if (strcmp(stats.kind, "image") == 0) {
+            if (!analyze_image(stats.path, &stats, &image_csv)) file_ok = false;
+        }
+
+        if (size > 0 && !analyze_compression(data, size, &stats,
+                                             &compression_csv, &validation_csv))
+            file_ok = false;
+
+        size_t histogram_sum = 0;
+        for (size_t i = 0; i < BYTE_ALPHABET_SIZE; ++i) histogram_sum += byte_counts[i];
+        const char *histogram_check[] = {
+            basename_of(stats.path), "byte histogram sum",
+            histogram_sum == size ? "PASS" : "FAIL",
+            "Сумма частот байтов должна равняться размеру файла"
+        };
+        if (!csv_write_row(&validation_csv, histogram_check, 4)) file_ok = false;
+
+        char size_s[32], entropy_s[48], max_s[48], abs_s[48], rel_s[48];
+        char tokens_s[32], token_entropy_s[48], width_s[24], height_s[24];
+        char pixel_s[48], horizontal_s[48], vertical_s[48];
+        (void)snprintf(size_s, sizeof(size_s), "%zu", stats.size);
+        (void)snprintf(entropy_s, sizeof(entropy_s), "%.10f", stats.byte_entropy);
+        (void)snprintf(max_s, sizeof(max_s), "%.10f", stats.max_byte_entropy);
+        (void)snprintf(abs_s, sizeof(abs_s), "%.10f", stats.absolute_redundancy);
+        (void)snprintf(rel_s, sizeof(rel_s), "%.10f", stats.relative_redundancy);
+        (void)snprintf(tokens_s, sizeof(tokens_s), "%zu", stats.token_count);
+        (void)snprintf(token_entropy_s, sizeof(token_entropy_s), "%.10f", stats.token_entropy);
+        (void)snprintf(width_s, sizeof(width_s), "%d", stats.width);
+        (void)snprintf(height_s, sizeof(height_s), "%d", stats.height);
+        (void)snprintf(pixel_s, sizeof(pixel_s), "%.10f", stats.pixel_entropy);
+        (void)snprintf(horizontal_s, sizeof(horizontal_s), "%.10f", stats.horizontal_entropy);
+        (void)snprintf(vertical_s, sizeof(vertical_s), "%.10f", stats.vertical_entropy);
+
+        const char *summary_row[] = {
+            basename_of(stats.path), stats.kind, size_s, entropy_s, max_s,
+            abs_s, rel_s,
+            stats.text_ok ? tokens_s : "",
+            stats.text_ok ? token_entropy_s : "",
+            stats.image_ok ? width_s : "",
+            stats.image_ok ? height_s : "",
+            stats.image_ok ? pixel_s : "",
+            stats.image_ok ? horizontal_s : "",
+            stats.image_ok ? vertical_s : ""
+        };
+        if (!csv_write_row(&summary_csv, summary_row, 14)) file_ok = false;
+
+        printf("Размер: %zu байт; H(байтов): %.6f бит/байт\n",
+               stats.size, stats.byte_entropy);
+        if (stats.image_ok) {
+            printf("Изображение: %d x %d; H(пикселей): %.6f бит/пиксель\n",
+                   stats.width, stats.height, stats.pixel_entropy);
+            printf("H(пиксель | слева): %.6f; H(пиксель | сверху): %.6f\n",
+                   stats.horizontal_entropy, stats.vertical_entropy);
+        }
+        if (stats.compression_ok)
+            printf("DEFLATE: %zu байт; сокращение %.2f%%\n",
+                   stats.compressed_size, stats.reduction_percent);
+
+        free(data);
+        processed++;
+        if (!file_ok) failures++;
     }
 
-    printf("\nSOME TESTS FAILED\n");
-    return 1;
+cleanup:
+    if (summary_csv.file != NULL && !csv_close(&summary_csv)) failures++;
+    if (frequency_csv.file != NULL && !csv_close(&frequency_csv)) failures++;
+    if (image_csv.file != NULL && !csv_close(&image_csv)) failures++;
+    if (compression_csv.file != NULL && !csv_close(&compression_csv)) failures++;
+    if (validation_csv.file != NULL && !csv_close(&validation_csv)) failures++;
+
+    printf("\nЗавершено. Обработано файлов: %zu; ошибок: %zu\n",
+           processed, failures);
+    printf("CSV-отчёты находятся в папке %s/.\n", RESULTS_DIRECTORY);
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -1,0 +1,5 @@
+file,type,size_bytes,byte_entropy_bits_per_byte,max_byte_entropy,absolute_redundancy,relative_redundancy,token_count,token_type_entropy,image_width,image_height,pixel_entropy_bits_per_pixel,horizontal_conditional_entropy,vertical_conditional_entropy
+test.txt,text,5,1.9219280949,8.0000000000,6.0780719051,0.7597589881,2,1.0000000000,,,,,
+test_image.bmp,image,230454,6.3425340583,8.0000000000,1.6574659417,0.2071832427,,,320,240,5.8277977372,0.6652445249,0.7954706626
+test_image.png,image,7036,7.8589602126,8.0000000000,0.1410397874,0.0176299734,,,320,240,5.8277977372,0.6652445249,0.7954706626
+test_image.jpg,image,18666,7.7745993782,8.0000000000,0.2254006218,0.0281750777,,,320,240,6.2954018366,1.3276330425,1.4096440337

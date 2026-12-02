@@ -1,0 +1,5 @@
+file,original_size,compressed_size,compression_ratio,reduction_percent,compression_level,algorithm
+test.txt,5,13,0.38461538,-160.00000000,9,DEFLATE
+test_image.bmp,230454,82356,2.79826606,64.26358406,9,DEFLATE
+test_image.png,7036,6817,1.03212557,3.11256396,9,DEFLATE
+test_image.jpg,18666,16329,1.14311960,12.52009000,9,DEFLATE
