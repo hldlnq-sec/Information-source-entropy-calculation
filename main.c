@@ -3,11 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "analysis.h"
-#include "entropy.h"
-#include "compression.h"
-#include "file.h"
-#include "csv.h"
+#include "/include/analysis.h"
+#include "/include/entropy.h"
+#include "/include/compression.h"
+#include "/include/file.h"
+#include "/include/csv.h"
 
 // Описание одного теста.
 typedef struct

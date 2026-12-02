@@ -1205,12 +1205,7 @@ int tokenize_python_source(
                 goto cleanup;
             }
 
-            if (append_source_token(
-                    result,
-                    text->symbols,
-                    i,
-                    string_end,
-                    TOKEN_STRING) != 0)
+            if (append_source_token(result, text->symbols, i, string_end, TOKEN_STRING) != 0)
             {
                 goto cleanup;
             }

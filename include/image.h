@@ -13,9 +13,10 @@ bool image_load_grayscale(const char *file_path, ImageData *image);
 
 void image_free(ImageData *image);
 
-bool image_calculate_histogram(
-    const ImageData *image,
-    int histogram[256]
-);
+bool image_calculate_histogram(const ImageData *image, int histogram[256]);
+
+bool image_calculate_horizontal_entropy(const ImageData *image, double *entropy);
+
+bool image_calculate_vertical_entropy(const ImageData *image, double *entropy);
 
 #endif
