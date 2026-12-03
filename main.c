@@ -35,7 +35,8 @@
 #define RESULTS_DIRECTORY "results"
 
 static const char *input_files[] = {
-    "data/test.txt",
+    "data/test_entropy.txt",
+    "data/sample_analysis.py",
     "data/test_image.bmp",
     "data/test_image.png",
     "data/test_image.jpg"
@@ -56,6 +57,9 @@ typedef struct {
     double relative_redundancy;
     size_t token_count;
     double token_entropy;
+    double token_block2_entropy;
+    double token_block3_entropy;
+    double token_conditional_entropy;
     int width;
     int height;
     double pixel_entropy;
@@ -86,10 +90,29 @@ static bool has_suffix(const char *text, const char *suffix)
 
 static const char *detect_kind(const char *path)
 {
-    if (has_suffix(path, ".txt") || has_suffix(path, ".py") ||
-        has_suffix(path, ".c") || has_suffix(path, ".h")) return "text";
-    if (has_suffix(path, ".bmp") || has_suffix(path, ".png") ||
-        has_suffix(path, ".jpg") || has_suffix(path, ".jpeg")) return "image";
+    if (has_suffix(path, ".txt"))
+    {
+        return "text";
+    }
+
+    if (has_suffix(path, ".py"))
+    {
+        return "python";
+    }
+
+    if (has_suffix(path, ".c") || has_suffix(path, ".h"))
+    {
+        return "text";
+    }
+
+    if (has_suffix(path, ".bmp") ||
+        has_suffix(path, ".png") ||
+        has_suffix(path, ".jpg") ||
+        has_suffix(path, ".jpeg"))
+    {
+        return "image";
+    }
+
     return "binary";
 }
 
@@ -147,48 +170,183 @@ static bool write_byte_distribution(CsvWriter *writer, const char *filename,
     return true;
 }
 
-static bool analyze_text(const unsigned char *data, size_t size,
-                         FileStats *stats, CsvWriter *frequency_csv)
+static bool analyze_text(
+    const unsigned char *data,
+    size_t size,
+    FileStats *stats,
+    CsvWriter *frequency_csv
+)
 {
     DecodedText decoded = {0};
     TokenSequence sequence = {0};
+
     size_t type_counts[TOKEN_TYPE_COUNT] = {0};
+    size_t *type_sequence = NULL;
+
     bool ok = false;
 
-    if (decode_text(data, size, &decoded) != 0) {
-        fprintf(stderr, "Не удалось декодировать текст %s\n", stats->path);
-        goto cleanup;
-    }
-    if (tokenize_python_source(&decoded, &sequence) != 0) {
-        fprintf(stderr, "Токенизация не выполнена для %s\n", stats->path);
+    if (decode_text(data, size, &decoded) != 0)
+    {
+        fprintf(
+            stderr,
+            "Не удалось декодировать Python-файл: %s\n",
+            stats->path
+        );
+
         goto cleanup;
     }
 
-    for (size_t i = 0; i < sequence.length; ++i) {
-        int type = (int)sequence.tokens[i].type;
-        if (type >= 0 && type < TOKEN_TYPE_COUNT) type_counts[type]++;
+    if (tokenize_python_source(&decoded, &sequence) != 0)
+    {
+        fprintf(
+            stderr,
+            "Ошибка токенизации Python-файла: %s\n",
+            stats->path
+        );
+
+        goto cleanup;
     }
+
+    if (sequence.length > 0)
+    {
+        type_sequence = malloc(
+            sequence.length * sizeof(size_t)
+        );
+
+        if (type_sequence == NULL)
+        {
+            goto cleanup;
+        }
+    }
+
+    for (size_t i = 0; i < sequence.length; i++)
+    {
+        size_t type = (size_t)sequence.tokens[i].type;
+
+        if (type >= TOKEN_TYPE_COUNT)
+        {
+            goto cleanup;
+        }
+
+        type_sequence[i] = type;
+        type_counts[type]++;
+    }
+
     stats->token_count = sequence.length;
-    stats->text_ok = true;
-    if (sequence.length > 0 &&
-        entropy_from_counts(type_counts, TOKEN_TYPE_COUNT,
-                            &stats->token_entropy) != 0) goto cleanup;
 
-    for (size_t i = 0; i < TOKEN_TYPE_COUNT; ++i) {
-        char count[32], probability[48];
-        if (type_counts[i] == 0) continue;
-        (void)snprintf(count, sizeof(count), "%zu", type_counts[i]);
-        (void)snprintf(probability, sizeof(probability), "%.12f",
-                       (double)type_counts[i] / (double)sequence.length);
-        const char *row[] = { basename_of(stats->path), "token_type",
-                              token_names[i], count, probability };
-        if (!csv_write_row(frequency_csv, row, 5)) goto cleanup;
+    if (sequence.length > 0)
+    {
+        if (entropy_from_counts(
+                type_counts,
+                TOKEN_TYPE_COUNT,
+                &stats->token_entropy
+            ) != 0)
+        {
+            goto cleanup;
+        }
     }
+
+    /*
+     * Энтропия блоков длины 2.
+     */
+
+    if (sequence.length >= 2)
+    {
+        if (block_entropy(
+                type_sequence,
+                sequence.length,
+                2,
+                &stats->token_block2_entropy
+            ) != 0)
+        {
+            goto cleanup;
+        }
+
+        /*
+         * Условная энтропия H(X_i | X_{i-1}).
+         */
+
+        if (conditional_entropy(
+                type_sequence,
+                sequence.length,
+                1,
+                &stats->token_conditional_entropy
+            ) != 0)
+        {
+            goto cleanup;
+        }
+    }
+
+    /*
+     * Энтропия блоков длины 3.
+     */
+
+    if (sequence.length >= 3)
+    {
+        if (block_entropy(
+                type_sequence,
+                sequence.length,
+                3,
+                &stats->token_block3_entropy
+            ) != 0)
+        {
+            goto cleanup;
+        }
+    }
+
+    /*
+     * Записываем частоты типов токенов в CSV.
+     */
+
+    for (size_t i = 0; i < TOKEN_TYPE_COUNT; i++)
+    {
+        if (type_counts[i] == 0)
+        {
+            continue;
+        }
+
+        char count[32];
+        char probability[48];
+
+        (void)snprintf(
+            count,
+            sizeof(count),
+            "%zu",
+            type_counts[i]
+        );
+
+        (void)snprintf(
+            probability,
+            sizeof(probability),
+            "%.12f",
+            (double)type_counts[i] / (double)sequence.length
+        );
+
+        const char *row[] = {
+            basename_of(stats->path),
+            "python_token_type",
+            token_names[i],
+            count,
+            probability
+        };
+
+        if (!csv_write_row(frequency_csv, row, 5))
+        {
+            goto cleanup;
+        }
+    }
+
+    stats->text_ok = true;
     ok = true;
 
 cleanup:
+
+    free(type_sequence);
+
     free_tokens(&sequence);
+
     free_decoded_text(&decoded);
+
     return ok;
 }
 
@@ -296,8 +454,9 @@ int main(void)
     const char *summary_header[] = {
         "file", "type", "size_bytes", "byte_entropy_bits_per_byte",
         "max_byte_entropy", "absolute_redundancy", "relative_redundancy",
-        "token_count", "token_type_entropy", "image_width", "image_height",
-        "pixel_entropy_bits_per_pixel", "horizontal_conditional_entropy",
+        "token_count", "token_type_entropy", "token_block2_entropy",
+        "token_block3_entropy", "token_conditional_entropy_order1", "image_width",
+        "image_height", "pixel_entropy_bits_per_pixel", "horizontal_conditional_entropy",
         "vertical_conditional_entropy"
     };
     const char *frequency_header[] = {
@@ -314,7 +473,7 @@ int main(void)
 
     if (!ensure_results_directory()) return EXIT_FAILURE;
     if (!open_csv(&summary_csv, RESULTS_DIRECTORY "/experimental_summary.csv",
-                  summary_header, 14) ||
+                  summary_header, 17) ||
         !open_csv(&frequency_csv, RESULTS_DIRECTORY "/frequency_distributions.csv",
                   frequency_header, 5) ||
         !open_csv(&image_csv, RESULTS_DIRECTORY "/image_grayscale_histograms.csv",
@@ -361,11 +520,34 @@ int main(void)
                                          byte_counts, size)) file_ok = false;
         }
 
-        if (strcmp(stats.kind, "text") == 0) {
-            if (!analyze_text(data, size, &stats, &frequency_csv))
-                fprintf(stderr, "Текстовый лексический анализ пропущен.\n");
-        } else if (strcmp(stats.kind, "image") == 0) {
-            if (!analyze_image(stats.path, &stats, &image_csv)) file_ok = false;
+        if (strcmp(stats.kind, "python") == 0)
+        {
+            if (!analyze_text(
+                    data,
+                    size,
+                    &stats,
+                    &frequency_csv
+                ))
+            {
+                fprintf(
+                    stderr,
+                    "Ошибка анализа Python-файла: %s\n",
+                    stats.path
+                );
+
+                file_ok = false;
+            }
+        }
+        else if (strcmp(stats.kind, "image") == 0)
+        {
+            if (!analyze_image(
+                    stats.path,
+                    &stats,
+                    &image_csv
+                ))
+            {
+                file_ok = false;
+            }
         }
 
         if (size > 0 && !analyze_compression(data, size, &stats,
@@ -382,7 +564,13 @@ int main(void)
         if (!csv_write_row(&validation_csv, histogram_check, 4)) file_ok = false;
 
         char size_s[32], entropy_s[48], max_s[48], abs_s[48], rel_s[48];
-        char tokens_s[32], token_entropy_s[48], width_s[24], height_s[24];
+        char tokens_s[32];
+        char token_entropy_s[48];
+        char token_block2_s[48];
+        char token_block3_s[48];
+        char token_conditional_s[48];
+        char width_s[24];
+        char height_s[24];
         char pixel_s[48], horizontal_s[48], vertical_s[48];
         (void)snprintf(size_s, sizeof(size_s), "%zu", stats.size);
         (void)snprintf(entropy_s, sizeof(entropy_s), "%.10f", stats.byte_entropy);
@@ -391,27 +579,47 @@ int main(void)
         (void)snprintf(rel_s, sizeof(rel_s), "%.10f", stats.relative_redundancy);
         (void)snprintf(tokens_s, sizeof(tokens_s), "%zu", stats.token_count);
         (void)snprintf(token_entropy_s, sizeof(token_entropy_s), "%.10f", stats.token_entropy);
+        (void)snprintf(token_block2_s, sizeof(token_block2_s), "%.10f", stats.token_block2_entropy);
+        (void)snprintf(token_block3_s, sizeof(token_block3_s), "%.10f", stats.token_block3_entropy);
+
+        (void)snprintf(token_conditional_s, sizeof(token_conditional_s), "%.10f", stats.token_conditional_entropy);
         (void)snprintf(width_s, sizeof(width_s), "%d", stats.width);
         (void)snprintf(height_s, sizeof(height_s), "%d", stats.height);
         (void)snprintf(pixel_s, sizeof(pixel_s), "%.10f", stats.pixel_entropy);
         (void)snprintf(horizontal_s, sizeof(horizontal_s), "%.10f", stats.horizontal_entropy);
         (void)snprintf(vertical_s, sizeof(vertical_s), "%.10f", stats.vertical_entropy);
 
-        const char *summary_row[] = {
-            basename_of(stats.path), stats.kind, size_s, entropy_s, max_s,
-            abs_s, rel_s,
+        const char *summary_row[] = 
+        {
+            basename_of(stats.path),
+            stats.kind,
+            size_s,
+            entropy_s,
+            max_s,
+            abs_s,
+            rel_s,
             stats.text_ok ? tokens_s : "",
             stats.text_ok ? token_entropy_s : "",
+            stats.text_ok ? token_block2_s : "",
+            stats.text_ok ? token_block3_s : "",
+            stats.text_ok ? token_conditional_s : "",
             stats.image_ok ? width_s : "",
             stats.image_ok ? height_s : "",
             stats.image_ok ? pixel_s : "",
             stats.image_ok ? horizontal_s : "",
             stats.image_ok ? vertical_s : ""
         };
-        if (!csv_write_row(&summary_csv, summary_row, 14)) file_ok = false;
+        if (!csv_write_row(&summary_csv, summary_row, 17)) file_ok = false;
 
-        printf("Размер: %zu байт; H(байтов): %.6f бит/байт\n",
-               stats.size, stats.byte_entropy);
+        printf("Размер: %zu байт; H(байтов): %.6f бит/байт\n", stats.size, stats.byte_entropy);
+        if (stats.text_ok)
+        {
+            printf("Python: токенов %zu; H1: %.6f бит/токен\n", stats.token_count, stats.token_entropy);
+
+            printf("H2: %.6f бит/блок; H3: %.6f бит/блок\n", stats.token_block2_entropy, stats.token_block3_entropy);
+
+            printf("H(X | предыдущий токен): %.6f бит/токен\n", stats.token_conditional_entropy);
+        }
         if (stats.image_ok) {
             printf("Изображение: %d x %d; H(пикселей): %.6f бит/пиксель\n",
                    stats.width, stats.height, stats.pixel_entropy);

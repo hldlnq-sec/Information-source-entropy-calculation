@@ -1,6 +1,8 @@
 file,test,result,description
-test.txt,DEFLATE round-trip,PASS,Распакованные байты должны совпадать с исходными
-test.txt,byte histogram sum,PASS,Сумма частот байтов должна равняться размеру файла
+test_entropy.txt,DEFLATE round-trip,PASS,Распакованные байты должны совпадать с исходными
+test_entropy.txt,byte histogram sum,PASS,Сумма частот байтов должна равняться размеру файла
+sample_analysis.py,DEFLATE round-trip,PASS,Распакованные байты должны совпадать с исходными
+sample_analysis.py,byte histogram sum,PASS,Сумма частот байтов должна равняться размеру файла
 test_image.bmp,DEFLATE round-trip,PASS,Распакованные байты должны совпадать с исходными
 test_image.bmp,byte histogram sum,PASS,Сумма частот байтов должна равняться размеру файла
 test_image.png,DEFLATE round-trip,PASS,Распакованные байты должны совпадать с исходными

@@ -175,12 +175,7 @@ static int decode_utf8(const unsigned char *data, size_t length, uint32_t **symb
 }
 
 
-static int decode_cp1251(
-    const unsigned char *data,
-    size_t length,
-    uint32_t **symbols,
-    size_t *symbol_count
-)
+static int decode_cp1251(const unsigned char *data, size_t length, uint32_t **symbols, size_t *symbol_count)
 {
     if (data == NULL && length > 0) return -1;
     if (symbols == NULL) return -1;
@@ -223,12 +218,7 @@ static int decode_cp1251(
     return 0;
 }
 
-static int decode_cp1252(
-    const unsigned char *data,
-    size_t length,
-    uint32_t **symbols,
-    size_t *symbol_count
-)
+static int decode_cp1252(const unsigned char *data, size_t length, uint32_t **symbols, size_t *symbol_count)
 {
     if (data == NULL && length > 0) return -1;
     if (symbols == NULL) return -1;
@@ -273,12 +263,7 @@ static int decode_cp1252(
     return 0;
 }
 
-static int decode_latin1(
-    const unsigned char *data,
-    size_t length,
-    uint32_t **symbols,
-    size_t *symbol_count
-)
+static int decode_latin1(const unsigned char *data, size_t length, uint32_t **symbols, size_t *symbol_count)
 {
     if (data == NULL && length > 0) return -1;
     if (symbols == NULL) return -1;
@@ -306,11 +291,7 @@ static int decode_latin1(
     return 0;
 }
 
-int decode_text(
-    const unsigned char *data,
-    size_t length,
-    DecodedText *result
-)
+int decode_text(const unsigned char *data, size_t length, DecodedText *result)
 {
     if (data == NULL && length > 0) return -1;
     if (result == NULL) return -1;
@@ -319,15 +300,9 @@ int decode_text(
     result->length = 0;
     result->encoding = ENCODING_UTF8;
 
-    if (length >= 3 &&
-        data[0] == 0xEF &&
-        data[1] == 0xBB &&
-        data[2] == 0xBF)
+    if (length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
     {
-        if (decode_utf8(data + 3, length - 3, &result->symbols, &result->length) != 0)
-        {
-            return -1;
-        }
+        if (decode_utf8(data + 3, length - 3, &result->symbols, &result->length) != 0) return -1;
 
         result->encoding = ENCODING_UTF8_BOM;
         return 0;
@@ -376,15 +351,12 @@ void free_decoded_text(DecodedText *text)
 
 static int is_identifier_start(uint32_t symbol)
 {
-    return symbol == '_' ||
-           (symbol >= 'A' && symbol <= 'Z') ||
-           (symbol >= 'a' && symbol <= 'z');
+    return symbol == '_' || (symbol >= 'A' && symbol <= 'Z') || (symbol >= 'a' && symbol <= 'z');
 }
 
 static int is_identifier_char(uint32_t symbol)
 {
-    return is_identifier_start(symbol) ||
-           (symbol >= '0' && symbol <= '9');
+    return is_identifier_start(symbol) || (symbol >= '0' && symbol <= '9');
 }
 
 static int is_ascii_digit(uint32_t symbol)
@@ -394,9 +366,7 @@ static int is_ascii_digit(uint32_t symbol)
 
 static int is_hex_digit(uint32_t symbol)
 {
-    return is_ascii_digit(symbol) ||
-           (symbol >= 'a' && symbol <= 'f') ||
-           (symbol >= 'A' && symbol <= 'F');
+    return is_ascii_digit(symbol) || (symbol >= 'a' && symbol <= 'f') || (symbol >= 'A' && symbol <= 'F');
 }
 
 static int is_binary_digit(uint32_t symbol)
@@ -409,22 +379,11 @@ static int is_octal_digit(uint32_t symbol)
     return symbol >= '0' && symbol <= '7';
 }
 
-static int append_token(
-    TokenSequence *sequence,
-    const uint32_t *symbols,
-    size_t length,
-    TokenType type
-)
+static int append_token(TokenSequence *sequence, const uint32_t *symbols, size_t length, TokenType type)
 {
-    if (sequence == NULL || (symbols == NULL && length > 0))
-    {
-        return -1;
-    }
+    if (sequence == NULL || (symbols == NULL && length > 0)) return -1;
 
-    if (sequence->length > sequence->capacity)
-    {
-        return -1;
-    }
+    if (sequence->length > sequence->capacity) return -1;
 
     if (sequence->length == sequence->capacity)
     {
@@ -444,20 +403,11 @@ static int append_token(
             new_capacity = sequence->capacity * 2;
         }
 
-        if (new_capacity > SIZE_MAX / sizeof(Token))
-        {
-            return -1;
-        }
+        if (new_capacity > SIZE_MAX / sizeof(Token)) return -1;
 
-        Token *temp = realloc(
-            sequence->tokens,
-            new_capacity * sizeof(Token)
-        );
+        Token *temp = realloc(sequence->tokens, new_capacity * sizeof(Token));
 
-        if (temp == NULL)
-        {
-            return -1;
-        }
+        if (temp == NULL) return -1;
 
         sequence->tokens = temp;
         sequence->capacity = new_capacity;
@@ -467,23 +417,13 @@ static int append_token(
 
     if (length > 0)
     {
-        if (length > SIZE_MAX / sizeof(uint32_t))
-        {
-            return -1;
-        }
+        if (length > SIZE_MAX / sizeof(uint32_t)) return -1;
 
         token_symbols = malloc(length * sizeof(uint32_t));
 
-        if (token_symbols == NULL)
-        {
-            return -1;
-        }
+        if (token_symbols == NULL) return -1;
 
-        memcpy(
-            token_symbols,
-            symbols,
-            length * sizeof(uint32_t)
-        );
+        memcpy(token_symbols, symbols, length * sizeof(uint32_t));
     }
 
     sequence->tokens[sequence->length].symbols = token_symbols;
@@ -496,10 +436,7 @@ static int append_token(
 
 static void free_token_sequence(TokenSequence *sequence)
 {
-    if (sequence == NULL)
-    {
-        return;
-    }
+    if (sequence == NULL) return;
 
     if (sequence->tokens != NULL)
     {
@@ -521,23 +458,13 @@ static int append_special_token(TokenSequence *sequence, TokenType type)
     return append_token(sequence, NULL, 0, type);
 }
 
-static size_t newline_length(
-    const uint32_t *symbols,
-    size_t index,
-    size_t length
-)
+static size_t newline_length(const uint32_t *symbols, size_t index, size_t length)
 {
-    if (symbols == NULL || index >= length)
-    {
-        return 0;
-    }
+    if (symbols == NULL || index >= length) return 0;
 
     if (symbols[index] == '\r')
     {
-        if (index + 1 < length && symbols[index + 1] == '\n')
-        {
-            return 2;
-        }
+        if (index + 1 < length && symbols[index + 1] == '\n') return 2;
 
         return 1;
     }
@@ -547,17 +474,10 @@ static size_t newline_length(
 
 static int is_string_prefix_char(uint32_t symbol)
 {
-    return symbol == 'r' || symbol == 'R' ||
-           symbol == 'u' || symbol == 'U' ||
-           symbol == 'b' || symbol == 'B' ||
-           symbol == 'f' || symbol == 'F';
+    return symbol == 'r' || symbol == 'R' || symbol == 'u' || symbol == 'U' || symbol == 'b' || symbol == 'B' || symbol == 'f' || symbol == 'F';
 }
 
-static int is_valid_string_prefix(
-    const uint32_t *symbols,
-    size_t start,
-    size_t length
-)
+static int is_valid_string_prefix(const uint32_t *symbols, size_t start, size_t length)
 {
     if (symbols == NULL || length == 0 || length > 2)
     {
@@ -598,16 +518,9 @@ static int is_valid_string_prefix(
  * start указывает на первый символ префикса либо на кавычку.
  * При успехе end получает позицию сразу после закрывающей кавычки.
  */
-static int scan_python_string(
-    const uint32_t *symbols,
-    size_t length,
-    size_t start,
-    size_t quote_index,
-    size_t *end
-)
+static int scan_python_string(const uint32_t *symbols, size_t length, size_t start, size_t quote_index, size_t *end)
 {
-    if (symbols == NULL || end == NULL ||
-        start >= length || quote_index >= length)
+    if (symbols == NULL || end == NULL || start >= length || quote_index >= length)
     {
         return -1;
     }
@@ -619,10 +532,7 @@ static int scan_python_string(
         return -1;
     }
 
-    int triple =
-        quote_index + 2 < length &&
-        symbols[quote_index + 1] == quote &&
-        symbols[quote_index + 2] == quote;
+    int triple = quote_index + 2 < length && symbols[quote_index + 1] == quote && symbols[quote_index + 2] == quote;
 
     size_t i = quote_index + (triple ? 3 : 1);
 
@@ -635,8 +545,7 @@ static int scan_python_string(
                 return -1;
             }
 
-            size_t escaped_newline =
-                newline_length(symbols, i + 1, length);
+            size_t escaped_newline = newline_length(symbols, i + 1, length);
 
             if (escaped_newline > 0)
             {
@@ -652,10 +561,7 @@ static int scan_python_string(
 
         if (triple)
         {
-            if (i + 2 < length &&
-                symbols[i] == quote &&
-                symbols[i + 1] == quote &&
-                symbols[i + 2] == quote)
+            if (i + 2 < length && symbols[i] == quote && symbols[i + 1] == quote && symbols[i + 2] == quote)
             {
                 *end = i + 3;
                 return 0;
@@ -687,12 +593,7 @@ static int scan_python_string(
  * Проверяет, начинается ли строковый литерал в позиции i.
  * Например: "text", r"text", f"text", br"bytes".
  */
-static int find_string_start(
-    const uint32_t *symbols,
-    size_t length,
-    size_t i,
-    size_t *quote_index
-)
+static int find_string_start(const uint32_t *symbols, size_t length, size_t i, size_t *quote_index)
 {
     if (symbols == NULL || quote_index == NULL || i >= length)
     {
@@ -712,15 +613,12 @@ static int find_string_start(
 
     size_t j = i;
 
-    while (j < length &&
-           j - i < 2 &&
-           is_string_prefix_char(symbols[j]))
+    while (j < length && j - i < 2 && is_string_prefix_char(symbols[j]))
     {
         j++;
     }
 
-    if (j >= length ||
-        (symbols[j] != '\'' && symbols[j] != '"'))
+    if (j >= length || (symbols[j] != '\'' && symbols[j] != '"'))
     {
         return 0;
     }
@@ -735,12 +633,7 @@ static int find_string_start(
 }
 
 /* Считывает одну группу цифр, разрешая подчёркивания между цифрами. */
-static int scan_digit_part(
-    const uint32_t *symbols,
-    size_t length,
-    size_t *index,
-    int (*is_digit)(uint32_t)
-)
+static int scan_digit_part(const uint32_t *symbols, size_t length, size_t *index, int (*is_digit)(uint32_t))
 {
     size_t i = *index;
     int has_digit = 0;
@@ -756,9 +649,7 @@ static int scan_digit_part(
         }
         else if (symbols[i] == '_')
         {
-            if (!previous_was_digit ||
-                i + 1 >= length ||
-                !is_digit(symbols[i + 1]))
+            if (!previous_was_digit || i + 1 >= length || !is_digit(symbols[i + 1]))
             {
                 return -1;
             }
@@ -776,12 +667,7 @@ static int scan_digit_part(
     return has_digit ? 0 : -1;
 }
 
-static int scan_number(
-    const uint32_t *symbols,
-    size_t length,
-    size_t start,
-    size_t *end
-)
+static int scan_number(const uint32_t *symbols, size_t length, size_t start, size_t *end)
 {
     if (symbols == NULL || end == NULL || start >= length)
     {
@@ -794,9 +680,7 @@ static int scan_number(
     {
         uint32_t prefix = symbols[i + 1];
 
-        if (prefix == 'x' || prefix == 'X' ||
-            prefix == 'b' || prefix == 'B' ||
-            prefix == 'o' || prefix == 'O')
+        if (prefix == 'x' || prefix == 'X' || prefix == 'b' || prefix == 'B' || prefix == 'o' || prefix == 'O')
         {
             i += 2;
 
@@ -829,29 +713,25 @@ static int scan_number(
     {
         i++;
 
-        if (scan_digit_part(
-                symbols, length, &i, is_ascii_digit) != 0)
+        if (scan_digit_part(symbols, length, &i, is_ascii_digit) != 0)
         {
             return -1;
         }
     }
     else
     {
-        if (scan_digit_part(
-                symbols, length, &i, is_ascii_digit) != 0)
+        if (scan_digit_part(symbols, length, &i, is_ascii_digit) != 0)
         {
             return -1;
         }
 
-        if (i < length && symbols[i] == '.' &&
-            !(i + 1 < length && symbols[i + 1] == '.'))
+        if (i < length && symbols[i] == '.' && !(i + 1 < length && symbols[i + 1] == '.'))
         {
             i++;
 
             if (i < length && is_ascii_digit(symbols[i]))
             {
-                if (scan_digit_part(
-                        symbols, length, &i, is_ascii_digit) != 0)
+                if (scan_digit_part(symbols, length, &i, is_ascii_digit) != 0)
                 {
                     return -1;
                 }
@@ -863,14 +743,12 @@ static int scan_number(
     {
         i++;
 
-        if (i < length &&
-            (symbols[i] == '+' || symbols[i] == '-'))
+        if (i < length && (symbols[i] == '+' || symbols[i] == '-'))
         {
             i++;
         }
 
-        if (scan_digit_part(
-                symbols, length, &i, is_ascii_digit) != 0)
+        if (scan_digit_part(symbols, length, &i, is_ascii_digit) != 0)
         {
             return -1;
         }
@@ -894,18 +772,8 @@ static int is_punctuation(uint32_t symbol)
            symbol == ';' || symbol == '.';
 }
 
-static int match_operator(
-    const uint32_t *symbols,
-    size_t length,
-    size_t index,
-    size_t *operator_length
-)
+static int match_operator(const uint32_t *symbols, size_t length, size_t index, size_t *operator_length)
 {
-    /*
-     * Сначала проверяются самые длинные операторы.
-     * Это обеспечивает правило maximal munch:
-     * **= распознаётся раньше ** и =.
-     */
     static const char *operators[] =
     {
         "**=", "//=", ">>=", "<<=",
@@ -924,9 +792,7 @@ static int match_operator(
         return 0;
     }
 
-    for (size_t op = 0;
-         op < sizeof(operators) / sizeof(operators[0]);
-         op++)
+    for (size_t op = 0; op < sizeof(operators) / sizeof(operators[0]); op++)
     {
         size_t op_length = strlen(operators[op]);
 
@@ -937,8 +803,7 @@ static int match_operator(
 
         size_t j = 0;
 
-        while (j < op_length &&
-               symbols[index + j] == (unsigned char)operators[op][j])
+        while (j < op_length && symbols[index + j] == (unsigned char)operators[op][j])
         {
             j++;
         }
@@ -953,13 +818,7 @@ static int match_operator(
     return 0;
 }
 
-static int append_source_token(
-    TokenSequence *result,
-    const uint32_t *symbols,
-    size_t start,
-    size_t end,
-    TokenType type
-)
+static int append_source_token(TokenSequence *result, const uint32_t *symbols, size_t start, size_t end, TokenType type)
 {
     if (end < start)
     {
