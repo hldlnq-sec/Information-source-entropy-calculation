@@ -1,11 +1,3 @@
-/*
- * Главная программа расчёта энтропии источников информации.
- * Сборка из корня проекта (GCC / MSYS2 UCRT64):
- * gcc -std=c17 -Wall -Wextra -Wpedantic -Werror -Iinclude -Ithird_party \
- *   main.c source/file.c source/entropy.c source/analysis.c \
- *   source/image.c source/compression.c source/csv.c -o entropy.exe -lm -lz
- */
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
