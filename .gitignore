@@ -1,55 +1,58 @@
-# Prerequisites
-*.d
-
-# Object files
+# Compiled objects and dependency files
 *.o
-*.ko
 *.obj
-*.elf
-
-# Linker output
-*.ilk
-*.map
-*.exp
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Libraries
-*.lib
-*.a
-*.la
+*.d
 *.lo
 
-# Shared objects (inc. Windows DLLs)
+# Executables and build output
+/build/
+/bin/
+*.exe
+*.out
+*.app
+*.elf
+*.ilk
+*.map
+*.pdb
+*.idb
+*.dSYM/
+
+# Static and shared libraries (generated locally)
+*.a
+*.lib
+*.la
 *.dll
 *.so
 *.so.*
 *.dylib
 
-# Executables
-*.exe
-*.out
-*.app
-*.i*86
-*.x86_64
-*.hex
+# Compiler and analysis artifacts
+*.gch
+*.pch
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
 
-# Debug files
-*.dSYM/
-*.su
-*.idb
-*.pdb
+# IDEs and editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
 
-# Kernel Module Compile Results
-*.mod*
-*.cmd
-.tmp_versions/
-modules.order
-Module.symvers
-Mkfile.old
-dkms.conf
+# OS-generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
 
-# debug information files
-*.dwo
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Keep tracked experimental CSV files in results/.
+# Ignore only common temporary/local exports:
+results/*_local.csv
+results/*_tmp.csv
